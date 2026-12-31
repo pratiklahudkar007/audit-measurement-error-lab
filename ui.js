@@ -1,0 +1,24 @@
+'use strict';
+const $=id=>document.getElementById(id),fmt=x=>x==null?'—':x.toFixed(3);
+let page=1,active=null,serial=0;
+function rows(id,data){const root=$(id);root.replaceChildren();for(const r of data){const tr=document.createElement('tr');for(const x of r){const td=document.createElement('td');td.textContent=x;tr.append(td)}root.append(tr)}}
+function kpi(l,v){const x=document.createElement('div');x.className='kpi';const b=document.createElement('b');b.textContent=v;const s=document.createElement('span');s.textContent=l;x.append(b,s);return x}
+function chart(r){const root=$('chart');root.replaceChildren();const keys=['naive','corrected','oracle'];const all=[r.truth,...keys.map(k=>r.estimates[k]),...keys.flatMap(k=>r.intervals?.[k]||[])];const lo=Math.min(0,Math.min(...all)-.1),hi=Math.max(2,Math.max(...all)+.1);const pos=x=>100*(x-lo)/(hi-lo)+'%';
+ for(const k of keys){const el=document.createElement('div');el.className='coef';const label=document.createElement('span');label.textContent=k==='oracle'?'Oracle (sim)':k;const track=document.createElement('div');track.className='interval';const ref=document.createElement('i');ref.className='ref';ref.style.left=pos(r.truth);track.append(ref);
+ if(r.intervals?.[k]){const [a,b]=r.intervals[k],m=document.createElement('i');m.className='mark';m.style.left=pos(a);m.style.width=(100*(b-a)/(hi-lo))+'%';track.append(m)}
+ const dot=document.createElement('i');dot.className='dot';dot.style.left=pos(r.estimates[k]);track.append(dot);let text=document.createElement('b');text.textContent=fmt(r.estimates[k]);const intervalText=document.createElement('small');intervalText.style.display='block';intervalText.textContent=r.intervals?.[k]?.map(fmt).join('–')||'No interval';text.append(intervalText);el.append(label,track,text);root.append(el)}
+ const axis=$('axis');axis.replaceChildren(...[lo,(lo+hi)/2,hi].map(x=>{const s=document.createElement('span');s.textContent=fmt(x);return s}));
+}
+async function load(){const id=++serial;$('status').textContent='Fitting and resampling…';
+ try{const response=await fetch('/api/audit?'+new URLSearchParams({...active,page:String(page)}));if(!response.ok)throw Error('Analysis failed');const r=await response.json();if(id!==serial)return;$('result').hidden=false;$('status').textContent=r.diagnostics.status;$('status').className=r.diagnostics.flags.length?'hold':'';
+ $('kpis').replaceChildren(kpi('Validation cases',r.validation_n),kpi('Analysis cases',r.analysis_n),kpi('Calibration slope',fmt(r.estimates.calibration_slope)),kpi('Calibration R²',fmt(r.diagnostics.calibration_r2)));
+ chart(r);$('interpret').textContent=({classical:'The classical assumptions hold by construction. Corrected exposure restores the attenuated relationship approximately, with wider uncertainty.',target_noise_shift:'The calibration mapping is not transported to the noisier analysis cohort. A precise corrected estimate can still be biased.',outcome_dependent:'The proxy includes outcome noise. Regression calibration cannot remove correlation between measurement error and outcome residual.',biased_reference:'The validation target is systematically scaled and offset. Better prediction of that reference does not recover true exposure.'})[r.regime];
+ rows('groups',r.diagnostics.groups.map(g=>[g.segment,g.validation_n,g.analysis_n,fmt(g.sd_ratio)]));$('flags').replaceChildren(...(r.diagnostics.flags.length?r.diagnostics.flags:['No observed diagnostic flag. This does not validate the reference or measurement independence.']).map(x=>{const l=document.createElement('li');l.textContent=x;return l}));
+ $('last_col').textContent=r.cohort==='validation'?'Reference exposure':'Review-effort index (sim)';
+ rows('rows',r.rows.map(x=>[x.case,x.segment?'Complex':'Routine',fmt(x.proxy),fmt(r.cohort==='validation'?x.reference:x.outcome)]));
+ $('page').textContent='Page '+page+' / '+Math.max(1,Math.ceil(r.total/r.limit));$('prev').disabled=page<=1;$('next').disabled=page*r.limit>=r.total;$('export').href='/api/export?'+new URLSearchParams(active);
+ }catch(e){if(id===serial){$('status').textContent=e.message;$('status').className='hold';$('result').hidden=true}}
+}
+function submit(){active={seed:$('seed').value,regime:$('regime').value,cohort:$('cohort').value};page=1;load()}
+$('controls').addEventListener('submit',e=>{e.preventDefault();submit()});$('prev').addEventListener('click',()=>{if(page>1){page--;load()}});$('next').addEventListener('click',()=>{page++;load()});
+fetch('/api/benchmark').then(r=>{if(!r.ok)throw Error('Benchmark unavailable');return r.json()}).then(b=>rows('bench',b.groups.map(g=>[g.regime.replaceAll('_',' '),fmt(g.naive.mean),fmt(g.corrected.mean),fmt(g.naive.rmse),fmt(g.corrected.rmse),g.corrected.coverage==null?'—':(100*g.corrected.coverage).toFixed(1)+'%',g.warning_count+'/'+g.repeats]))).catch(e=>rows('bench',[[e.message]]));submit();
